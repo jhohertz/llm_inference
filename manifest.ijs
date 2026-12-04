@@ -23,7 +23,7 @@ RELEASE=: 'j9.7'
 
 FOLDER=: 'llm/inference'
 
-PLATFORMS=: 'linux'
+PLATFORMS=: 'linux darwin'
 
 DEPENDS=: 0 : 0
 web/gethttp

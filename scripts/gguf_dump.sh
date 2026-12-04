@@ -12,6 +12,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MODEL="$(realpath "$1")"
 JINSTALL="$( "$SCRIPT_DIR/jfind.sh" )"
 JCONSOLE="${JCONSOLE:-$JINSTALL/jconsole.sh}"
+[ -x "$JCONSOLE" ] || JCONSOLE="$JINSTALL/bin/jconsole"   # a macOS install has no jconsole.sh
 
 "$JCONSOLE" <<EOSCRIPT
 load '$SCRIPT_DIR/../gguf_dump.ijs'

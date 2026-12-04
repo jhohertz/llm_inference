@@ -17,5 +17,6 @@ LIMIT="$3"
 CHAT="${4:-0}"
 JINSTALL="$( "$SCRIPT_DIR/jfind.sh" )"
 JCONSOLE="${JCONSOLE:-$JINSTALL/jconsole.sh}"
+[ -x "$JCONSOLE" ] || JCONSOLE="$JINSTALL/bin/jconsole"   # a macOS install has no jconsole.sh
 
 "$JCONSOLE" "$SCRIPT_DIR/../llm_cli.ijs" "$MODEL" "$PROMPT" "${LIMIT:-100000}" "$CHAT"
