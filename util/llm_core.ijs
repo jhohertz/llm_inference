@@ -176,16 +176,44 @@ kv_get =: 4 : 0
   name dict_get llm_kv_data llm
 )
 
-NB. ---- Canonicalize token_embd.weight to transposed (emb, vocab) storage ----
-NB. J's matvec (m,n)x(n,) is ~4.7x slower than the vector-matrix (n,)x(n,m), so
-NB. the embedding/output weight is stored TRANSPOSED and used as
-NB.   hidden (+/ .* ) emb_w      (lm_head — vector-matrix, fast)
-NB.   |: (tok {"1 emb_w)          (embedding lookup — column access, ~free)
+NB. ---- Orientation of the embedding / output table (per platform) ----
+NB. The table is used two ways: a row per token (lookup) and
+NB. logits = table x hidden (lm_head). Which product J runs faster depends on
+NB. the platform:
+NB.   emb_cols_g = 1  stored TRANSPOSED, (emb, vocab). J's matvec (m,n)x(n,) is
+NB.     ~4.7x slower than the vector-matrix (n,)x(n,m) (measured on Linux), so
+NB.       hidden (+/ .* ) emb_w      (lm_head — vector-matrix, fast)
+NB.       |: (tok {"1 emb_w)          (lookup — column access, ~free)
+NB.   emb_cols_g = 0  stored as the GGUF has it, (vocab, emb). On macOS (Apple
+NB.     silicon, J 9.8.0-beta11) it is the other way round: for 576 x 49152 the
+NB.     vector-matrix product takes 27.5 ms, the matvec 5.2 ms, so
+NB.       emb_w (+/ .* ) hidden      (lm_head — matvec)
+NB.       tok { emb_w                 (lookup — row access)
+NB. Either way the bytes are the same and nothing is doubled. To try the other
+NB. orientation set emb_cols_g_inference_ before loading a model. All access
+NB. goes through emb_rows / lm_head.
+emb_cols_g =: -. UNAME -: 'Darwin'
+
+NB. x = token id(s), y = the table -> (L, emb) rows, or (emb,) for one id
+emb_rows =: 4 : 0
+  if. emb_cols_g do. |: x {"1 y else. x { y end.
+)
+
+NB. x = hidden (emb,) or (B, emb), y = the table -> logits (vocab,) or (B, vocab)
+lm_head =: 4 : 0
+  if. emb_cols_g do. x (+/ .* ) y
+  elseif. 1 = # $ x do. y (+/ .* ) x
+  else. |: y (+/ .* ) |: x
+  end.
+)
+
+NB. ---- Canonicalize token_embd.weight to the orientation of emb_cols_g ----
 NB. Called once per loader after all_tensors is built. Same bytes, layout
 NB. swapped — no memory doubling. The name stays 'token_embd.weight'.
 emb_canonical =: 3 : 0
   at =. y
   if. 0 = # at do. at return. end.
+  if. -. emb_cols_g do. at return. end.   NB. (vocab, emb) is how the GGUF has it
   n =. (# at) % 4
   names =. (4 * i. n) { at
   idx =. names i. <'token_embd.weight'
@@ -371,7 +399,7 @@ get_tensor_cached_d =: 4 : 0
 
 NB. ---- Embed token list -> hidden states ----
 NB. y = <emb_w; scale; tok_list>  (emb_w is TRANSPOSED-canonical (emb, vocab); the
-NB. embedding is a column access |: (tok {"1 emb_w), NOT tok { emb_w)
+NB. embedding is a column access (tok emb_rows emb_w), NOT tok { emb_w)
 NB. ---- Output head: rms_norm + lm_head projection ----
 NB. y = <rms_eps; output_norm_w; emb_w_final; hidden>  (hidden is the (emb,) row;
 NB. the lm_head weight is TRANSPOSED-canonical (emb, vocab) — hidden (+/ .*) efw).
@@ -380,7 +408,7 @@ output_head =: 3 : 0
   NB. the invariant (<rms_eps), (<output_norm_w), (<emb_w_final); reuse those
   NB. boxes directly (0 1 { y) instead of open+reboxing them for rms_norm.
   hidden =. rms_norm ((0 1 { y) , <(> 3 { y))
-  hidden (+/ .* ) > 2 { y
+  hidden lm_head > 2 { y
 )
 
 NB. ---- GQA attention scores/softmax/output (shared by llama/qwen2/qwen3/granite) ----
@@ -1116,7 +1144,7 @@ gen_loop_core =: 4 : 0
     while. i < L do.
       c =. chunk_sz <. L - i
       seg =. (i + i. c) { tok_list
-      emb_seg =. scale * |: (seg {"1 emb_w)
+      emb_seg =. scale * (seg emb_rows emb_w)
       if. gen_timing_g do.
         t =. 6!:2 'result_b =. emb_seg rb_b (llm_box , <i)'
         pre_s =. pre_s + t
@@ -1135,7 +1163,7 @@ gen_loop_core =: 4 : 0
     NB. batch, and writes the batch K/V at start_pos. (The old per-token
     NB. incremental loop is replaced: rb_b is now cache-prefix aware.)
     cur_pos =. start_pos
-    emb_all =. |: (tok_list {"1 emb_w)
+    emb_all =. (tok_list emb_rows emb_w)
     if. scale ~: 1 do. emb_all =. emb_all * scale end.
     if. gen_timing_g do.
       t =. 6!:2 'result_b =. emb_all rb_b (llm_box , <start_pos)'
@@ -1165,7 +1193,7 @@ gen_loop_core =: 4 : 0
       if. logit_div ~: 1 do. logits =. logits % logit_div end.
     else.
       last_tok =. > {: output
-      hidden =. |: (last_tok {"1 emb_w)
+      hidden =. (last_tok emb_rows emb_w)
       if. scale ~: 1 do. hidden =. hidden * scale end.
       if. gen_timing_g do.
         t =. 6!:2 'result =. hidden rb (llm_box , <cur_pos)'
@@ -1344,7 +1372,7 @@ gen_loop_batch =: 4 : 0
       i =. 0
       while. i < B do.
         seg =. (p + i. c) { > i { padded
-        es =. scale * |: (seg {"1 emb_w)   NB. (c, emb) — already the row shape, no re-reshape needed
+        es =. scale * (seg emb_rows emb_w)   NB. (c, emb) — already the row shape, no re-reshape needed
         emb_seg =. es i} emb_seg
         lens_cur =. (p + (c <. ((i { lens_b) - p))) i} lens_cur
         i =. i + 1
@@ -1392,7 +1420,7 @@ gen_loop_batch =: 4 : 0
       while. j < L do.
         c =. prefill_chunk_sz <. L - j
         seg =. (j + i. c) { tok_list
-      emb_seg =. |: (seg {"1 emb_w)
+      emb_seg =. (seg emb_rows emb_w)
       if. scale ~: 1 do. emb_seg =. emb_seg * scale end.
         if. gen_timing_g do.
           t =. 6!:2 'result_b =. emb_seg rb_b (llm_box , <j)'
@@ -1439,7 +1467,7 @@ gen_loop_batch =: 4 : 0
       NB. gen_loop_core. Re-embedding at pos L would duplicate the last prompt
       NB. token's K/V into the cache and shift the outputs by one step.
     else.
-      hidden =. |: (last_toks {"1 emb_w)   NB. (B, emb)
+      hidden =. (last_toks emb_rows emb_w)   NB. (B, emb)
       if. scale ~: 1 do. hidden =. hidden * scale end.
       if. gen_timing_g do.
         t =. 6!:2 'result =. hidden rb_bd (llm_box , <cur_pos)'
@@ -1450,7 +1478,7 @@ gen_loop_batch =: 4 : 0
       hidden =. > 0 { result
     end.
     hidden_n =. rms_norm_rows (rnn_pre , <hidden)
-    logits =. hidden_n (+/ .*) emb_w   NB. (B, vocab) — emb_w transposed (emb, vocab)
+    logits =. hidden_n lm_head emb_w   NB. (B, vocab)
     if. logit_div ~: 1 do. logits =. logits % logit_div end.
     b =. 0
     while. b < B do.
