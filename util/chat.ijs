@@ -575,7 +575,7 @@ infer =: 4 : 0
   rec_reset rec_arg
   if. 1 = n_tokens do.
     tok =. 0 { tok_list
-    hidden =. scale * |: (tok {"1 emb_w)
+    hidden =. scale * (tok emb_rows emb_w)
     if. gen_timing_g do.
       pre_s =. 6!:2 'result =. hidden rb (<llm) , <0'
     else.
@@ -583,7 +583,7 @@ infer =: 4 : 0
     end.
     hidden =. > 0 { result
   else.
-    emb_all =. scale * |: (tok_list {"1 emb_w)
+    emb_all =. scale * (tok_list emb_rows emb_w)
     if. gen_timing_g do.
       pre_s =. 6!:2 'result_b =. emb_all rb_b ((<llm) , <0)'
     else.

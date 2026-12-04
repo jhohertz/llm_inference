@@ -51,7 +51,7 @@ test_swa =: 3 : 0
   emb_len =. mi_emb_len mi
   emb_w =. 'token_embd.weight' get_tensor_cached_d llm
   scale =. %: emb_len
-  emb_all =. scale * |: (swa_toks {"1 emb_w)
+  emb_all =. scale * (swa_toks emb_rows emb_w)
   result_b =. emb_all gem3_run_blocks_b ((<llm) , <0)
   h_b =. > 0 { result_b
   output_norm_w =. 'output_norm.weight' get_tensor_cached_d llm
@@ -67,7 +67,7 @@ test_swa =: 3 : 0
   sgl =. ''
   for_xyz. 513 520 550 599 do.
     p =. xyz
-    hidden =. scale * |: ((p { swa_toks) {"1 emb_w)
+    hidden =. scale * ((p { swa_toks) emb_rows emb_w)
     h_s =. > 0 { (hidden gem3_run_blocks (<llm) , <p)
     lg_s =. output_head ((<eps) , (<output_norm_w) , (<emb_final) , <h_s)
     sgl =. sgl , <lg_s
