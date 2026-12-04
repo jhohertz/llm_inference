@@ -15,6 +15,22 @@ NB. 256 default so long generation answers aren't chopped with "...".
 NB. y = <eol; max_line_len; max_lines_before; max_lines_after>.
 9!:37 (0 1000000 0 222)
 
+NB. Needs J 9.8 and a data/dict addon that has the jsymbol class (1.1.4 or
+NB. newer): the tokenizers keep their vocabulary in one. J 9.7 stops at
+NB. data/dict 1.1.3, and loading a model there ends in
+NB. |value error: create__w  (issue #11). Say what is missing instead.
+require 'data/dict'
+check_runtime =: 3 : 0
+  if. 3 ~: 4!:0 <'create_jsymbol_' do.
+    this =. ({.~ i.&'/') 9!:14 ''
+    msg =. 'llm/inference needs J 9.8 and the data/dict addon 1.1.4 or newer (class jsymbol); this is ' , this , '.'
+    msg =. msg , ' In J 9.8: load ''pacman'' then ''install'' jpkg ''data/dict'''
+    msg 13!:8 ] 10
+  end.
+  ''
+)
+check_runtime ''
+
 require 'llm/inference/gguf/gguf'
 require 'llm/inference/gguf/quant_tables'
 require 'llm/inference/gguf/quant'

@@ -5,7 +5,7 @@ NB. ================================================================
 CAPTION=: 'GGUF-based language model inference in J'
 
 DESCRIPTION=: 0 : 0
-Generic GGUF-based language model inference written in J (J9.7), multi-model.
+Generic GGUF-based language model inference written in J (J9.8), multi-model.
 A model-agnostic GGUF parser loads weights; each architecture has its own
 module (gemma3, llama, granite, ernie, qwen2, qwen3, qwen35, lfm2)
 implementing the forward pass.
@@ -19,13 +19,15 @@ Models are not bundled; point load_gguf_to_llm at any supported GGUF file.
 
 VERSION=: '0.1.0'
 
-RELEASE=: 'j9.7'
+RELEASE=: 'j9.8'
 
 FOLDER=: 'llm/inference'
 
 PLATFORMS=: 'linux'
 
 DEPENDS=: 0 : 0
+data/dict
+data/jmf
 web/gethttp
 convert/pjson
 )
