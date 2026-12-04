@@ -30,6 +30,7 @@ data/dict
 data/jmf
 web/gethttp
 convert/pjson
+convert/json
 )
 
 FILES=: 0 : 0
