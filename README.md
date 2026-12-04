@@ -80,6 +80,10 @@ at interactive speed, running large models, or production workloads.
 
 ## Install
 
+Needs **J 9.8** (9.8.0-beta11 or newer) with the addons `data/dict` (1.1.4 or
+newer), `data/jmf`, `web/gethttp`, `convert/pjson` and `convert/json`. J 9.7 does not work: its
+newest `data/dict` has no `jsymbol` class.
+
 ### Path A — from GitHub (J package manager)
 
 Once the repository is published as the J addon **`llm_inference`**, install it
