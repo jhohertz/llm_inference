@@ -994,7 +994,7 @@ lf2_load =: 3 : 0
 
 NB. ---- Tokenize/detokenize (gpt2 BPE + llama3 pre, BOS prepended) ----
 NB. pre 'lfm2' maps to the llama3 regex pre (llama.cpp PRE_TYPE_LLAMA3,
-NB. add_bos=true) — gpt2_tokenize dispatches 'lfm2' to llama3_pre_tokenize.
+NB. add_bos=true) — gpt2_tokenize dispatches 'lfm2' to the llama3 word rule.
 NB. BOS token 1 (<|startoftext|>) is prepended here; the chat template's
 NB. {{bos_token}} is rendered as '' (lf2_chat_prompt) so the stream matches
 NB. llama.cpp (bos once).

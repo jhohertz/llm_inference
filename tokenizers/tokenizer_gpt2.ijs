@@ -7,12 +7,23 @@ coclass 'inference'
 require 'regex'
 require 'data/dict'   NB. jsymbol (symbol datatype replaced the s: foreign in J9.8)
 require 'llm/inference/gguf/gguf'
-require 'llm/inference/tokenizers/tokenizer_llama3'   NB. llama3_pre_tokenize (llama-bpe pre)
+require 'llm/inference/tokenizers/tokenizer_llama3'
 require 'llm/inference/util/llm_core'   NB. dict_probe (dual-mode dict/index access)
 
 NB. ---- GPT-2 byte-level BPE regex (smollm main pattern, PCRE \p{L}/\p{N}/\s) ----
 ap =: 39 { a.   NB. apostrophe char (avoids single-quote literal escaping fragility)
 gpt2_regex =: ap , 's|' , ap , 't|' , ap , 're|' , ap , 've|' , ap , 'm|' , ap , 'll|' , ap , 'd| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)'
+
+NB. ---- Word rules of the other BPE pre-tokenizers, copied from llama.cpp ----
+NB. (llama-vocab.cpp, LLAMA_VOCAB_PRE_TYPE_QWEN2 / QWEN35 / LLAMA3.) They differ
+NB. from the GPT-2 rule: any one sign joins the letters after it ('.com', '(x'),
+NB. a sign takes the line ends after it ('.' , LF , LF is one word), digits come
+NB. one (qwen) or up to three (llama3) at a time, contractions match in any case.
+NB. (*UCP) makes \s match Unicode whitespace, as llama.cpp's does.
+contr_regex =: '(?:' , ap , '[sS]|' , ap , '[tT]|' , ap , '[rR][eE]|' , ap , '[vV][eE]|' , ap , '[mM]|' , ap , '[lL][lL]|' , ap , '[dD])'
+qwen2_regex =: '(*UCP)' , contr_regex , '|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+'
+qwen35_regex =: '(*UCP)' , contr_regex , '|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+'
+llama3_regex =: '(*UCP)' , contr_regex , '|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+'
 
 NB. ---- bytes<->unicode tables (GPT-2 byte encoding) ----
 NB. Match llama.cpp's unicode_utf8_to_byte_map (unicode.cpp:172), NOT OpenAI's
@@ -182,49 +193,60 @@ gpt2_merge =: 4 : 0
   syms
 )
 
+NB. ---- Cut text by a regex: the matches in order, text between them kept ----
+NB. x = regex, y = text -> boxed pieces (their join is y)
+regex_pieces =: 4 : 0
+  seg =. y
+  if. 0 = # seg do. '' return. end.
+  ms =. x rxmatches seg
+  if. 0 = {. $ ms do. (, <seg) return. end.
+  n_ms =. {. $ ms
+  ms2 =. (n_ms , 2) $ , ms   NB. rows of <start;len>
+  pieces =. ''
+  last =. 0
+  k =. 0
+  while. k < n_ms do.
+    row =. k { ms2
+    st =. 0 { row
+    ln =. 1 { row
+    if. st > last do. pieces =. pieces , <(st - last) {. last }. seg end.
+    pieces =. pieces , <(ln {. st }. seg)
+    last =. st + ln
+    k =. k + 1
+  end.
+  if. last < # seg do. pieces =. pieces , <((# seg) - last) {. last }. seg end.
+  pieces
+)
+
 NB. ---- Pre-tokenizer: isolate digits individually, then regex-split with gaps ----
+NB. llama.cpp's smollm rule: "\p{N}" first (any Unicode digit, also a fraction
+NB. sign), then the GPT-2 regex on what lies between.
 gpt2_pre_tokenize =: 3 : 0
-  text =. y
-  if. 0 = # text do. return. '' end.
-  bytes =. a. i. text
-  n =. # bytes
+  parts =. '\p{N}' regex_pieces y
   pieces =. ''
   i =. 0
-  while. i < n do.
-    b =. i { bytes
-    if. (48 <: b) *. (b <: 57) do.
-      pieces =. pieces , <1 {. i }. text
-      i =. i + 1
+  while. i < # parts do.
+    part =. > i { parts
+    if. 0 < # '\p{N}' rxmatches part do.
+      pieces =. pieces , <part
     else.
-      start =. i
-      while. i < n do.
-        b2 =. i { bytes
-        if. (48 <: b2) *. (b2 <: 57) do. break. end.
-        i =. i + 1
-      end.
-      seg =. (i - start) {. start }. text
-      ms =. gpt2_regex rxmatches seg
-      if. 0 < {. $ ms do.
-        n_ms =. {. $ ms
-        ms2 =. (n_ms , 2) $ , ms   NB. rows of <start;len>
-        last =. 0
-        k =. 0
-        while. k < n_ms do.
-          row =. k { ms2
-          st =. 0 { row
-          ln =. 1 { row
-          if. st > last do. pieces =. pieces , <(st - last) {. last }. seg end.
-          pieces =. pieces , <(ln {. st }. seg)
-          last =. st + ln
-          k =. k + 1
-        end.
-        if. last < # seg do. pieces =. pieces , <((# seg) - last) {. last }. seg end.
-      else.
-        pieces =. pieces , <seg
-      end.
+      pieces =. pieces , gpt2_regex regex_pieces part
     end.
+    i =. i + 1
   end.
   pieces
+)
+
+NB. ---- Pre-tokenizer dispatch on tokenizer.ggml.pre ----
+NB. x = pre name, y = text -> boxed pieces. Names as llama.cpp groups them;
+NB. anything else takes the GPT-2 rule with single digits (smollm).
+bpe_pre_tokenize =: 4 : 0
+  select. x
+  case. 'llama-bpe';'dbrx';'lfm2' do. llama3_regex regex_pieces y
+  case. 'qwen2';'deepseek-r1-qwen' do. qwen2_regex regex_pieces y
+  case. 'qwen35' do. qwen35_regex regex_pieces y
+  case. do. gpt2_pre_tokenize y
+  end.
 )
 
 NB. ---- Tokenize text ----
@@ -255,22 +277,23 @@ gpt2_tokenize =: 3 : 0
     if. (specials i. <seg) < # specials do.
       tokens =. tokens , <(sym_vocab i. get__sd <seg)
     else.
-      NB. Pre-tokenizer dispatch: llama-bpe (Llama-3.2), dbrx (Granite) and
-      NB. lfm2 (LFM2) all use the llama3 regex pre; SmolLM2/Qwen use the gpt2
-      NB. byte-level regex pre.
+      NB. Pre-tokenizer dispatch on the GGUF's tokenizer.ggml.pre.
       pre =. tokenizer_pre_g tokenizer
-      if. ('llama-bpe' -: pre) +. ('dbrx' -: pre) +. ('lfm2' -: pre) do.
-        pieces =. llama3_pre_tokenize seg
-      else.
-        pieces =. gpt2_pre_tokenize seg
-      end.
+      pieces =. pre bpe_pre_tokenize seg
+      NB. llama.cpp's ignore_merges (llama3 group, not dbrx): a word that is
+      NB. itself in the vocab is that token; merges are not run on it.
+      whole_word =. (<pre) e. 'llama-bpe';'lfm2'
       i =. 0
       while. i < # pieces do.
         piece =. > i { pieces
         if. 0 < # piece do.
           word =. cpt_tab gpt2_map_bytes piece
           chars =. gpt2_chars word
-          syms =. sym_merges gpt2_merge chars
+          if. whole_word *. (sym_vocab i. get__sd <word) < # sym_vocab do.
+            syms =. <word
+          else.
+            syms =. sym_merges gpt2_merge chars
+          end.
           j =. 0
           while. j < # syms do.
             ss =. > j { syms
