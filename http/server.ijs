@@ -176,7 +176,7 @@ closefd =: 3 : 0
     shutdownJ y ; 2
   catch. '' end.
   try.
-    '"libc.so.6" close i i'&(15!:0) y
+    ('"' , (unxlib 'c') , '" close i i')&(15!:0) y   NB. libc.so.6 on Linux, libc.dylib on macOS
   catch. '' end.
   ''
 )

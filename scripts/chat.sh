@@ -18,5 +18,6 @@ MODEL="$1"
 if [ -f "$MODEL" ]; then MODEL="$(realpath "$MODEL")"; fi   # local path -> abs; specs pass through
 JINSTALL="$( "$SCRIPT_DIR/jfind.sh" )"
 JCONSOLE="${JCONSOLE:-$JINSTALL/jconsole.sh}"
+[ -x "$JCONSOLE" ] || JCONSOLE="$JINSTALL/bin/jconsole"   # a macOS install has no jconsole.sh
 
 "$JCONSOLE" "$SCRIPT_DIR/../chat_launch.ijs" "$MODEL"
